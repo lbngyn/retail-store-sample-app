@@ -72,23 +72,22 @@ public class DynamoDBCartService
     try {
       this.items("test");
     } catch (Exception e) {
-      log.warn("Warm-up query failed, table {} may not be ready: {}", tableName, e.getMessage());
+      log.warn("Dynamo table verification query failed: {}", e.getMessage());
     }
   }
 
   @PostConstruct
   public void init() {
-    try {
-      if (createTable) {
-        try {
-          dynamoDBClient.deleteTable(
-            DeleteTableRequest.builder().tableName(this.tableName).build()
-          );
-          log.info("Deleted existing table {}", tableName);
-        } catch (ResourceNotFoundException rnfe) {
-          log.info("Table {} does not exist, skipping delete", tableName);
-        }
+    if (createTable) {
+      try {
+        dynamoDBClient.deleteTable(
+          DeleteTableRequest.builder().tableName(this.tableName).build()
+        );
+      } catch (ResourceNotFoundException rnfe) {
+        log.info("Dynamo table not found (expected on first startup)");
+      }
 
+      try {
         this.table.createTable(builder ->
             builder
               .globalSecondaryIndices(builder3 ->
@@ -104,16 +103,14 @@ public class DynamoDBCartService
               .provisionedThroughput(b ->
                 b.readCapacityUnits(1L).writeCapacityUnits(1L).build()
               )
-          );
+        );
 
         this.dynamoDBClient.waiter()
           .waitUntilTableExists(b -> b.tableName(this.tableName));
-
-        log.info("Created table {}", tableName);
+      } catch (Exception e) {
+        log.error("Failed to create Dynamo table: {}", e.getMessage(), e);
+        throw new RuntimeException("Failed to create Dynamo table: " + this.tableName, e);
       }
-    } catch (Exception e) {
-      log.error("Failed to initialize DynamoDB table {}", tableName, e);
-      throw new RuntimeException("Cannot start without DynamoDB table " + tableName, e);
     }
   }
 
