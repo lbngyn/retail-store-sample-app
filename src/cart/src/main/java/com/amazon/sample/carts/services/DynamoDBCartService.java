@@ -69,39 +69,51 @@ public class DynamoDBCartService
 
   @Override
   public void onApplicationEvent(final @NonNull ApplicationReadyEvent event) {
-    this.items("test");
+    try {
+      this.items("test");
+    } catch (Exception e) {
+      log.warn("Warm-up query failed, table {} may not be ready: {}", tableName, e.getMessage());
+    }
   }
 
   @PostConstruct
   public void init() {
-    if (createTable) {
-      try {
-        dynamoDBClient.deleteTable(
-          DeleteTableRequest.builder().tableName(this.tableName).build()
-        );
-      } catch (ResourceNotFoundException rnfe) {
-        log.warn("Dynamo table not found");
+    try {
+      if (createTable) {
+        try {
+          dynamoDBClient.deleteTable(
+            DeleteTableRequest.builder().tableName(this.tableName).build()
+          );
+          log.info("Deleted existing table {}", tableName);
+        } catch (ResourceNotFoundException rnfe) {
+          log.info("Table {} does not exist, skipping delete", tableName);
+        }
+
+        this.table.createTable(builder ->
+            builder
+              .globalSecondaryIndices(builder3 ->
+                builder3
+                  .indexName("idx_global_customerId")
+                  .projection(builder2 ->
+                    builder2.projectionType(ProjectionType.ALL)
+                  )
+                  .provisionedThroughput(builder4 ->
+                    builder4.writeCapacityUnits(1L).readCapacityUnits(1L)
+                  )
+              )
+              .provisionedThroughput(b ->
+                b.readCapacityUnits(1L).writeCapacityUnits(1L).build()
+              )
+          );
+
+        this.dynamoDBClient.waiter()
+          .waitUntilTableExists(b -> b.tableName(this.tableName));
+
+        log.info("Created table {}", tableName);
       }
-
-      this.table.createTable(builder ->
-          builder
-            .globalSecondaryIndices(builder3 ->
-              builder3
-                .indexName("idx_global_customerId")
-                .projection(builder2 ->
-                  builder2.projectionType(ProjectionType.ALL)
-                )
-                .provisionedThroughput(builder4 ->
-                  builder4.writeCapacityUnits(1L).readCapacityUnits(1L)
-                )
-            )
-            .provisionedThroughput(b ->
-              b.readCapacityUnits(1L).writeCapacityUnits(1L).build()
-            )
-        );
-
-      this.dynamoDBClient.waiter()
-        .waitUntilTableExists(b -> b.tableName(this.tableName));
+    } catch (Exception e) {
+      log.error("Failed to initialize DynamoDB table {}", tableName, e);
+      throw new RuntimeException("Cannot start without DynamoDB table " + tableName, e);
     }
   }
 
